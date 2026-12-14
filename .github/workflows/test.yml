@@ -1,0 +1,44 @@
+name: Test Bot
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # BOT_TOKEN is read from a repository secret for the optional live smoke test.
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Syntax & import check
+        # bot.py guards main() under __main__, so importing validates syntax + imports.
+        run: python -c "import bot; print('Import OK — bot.py is valid')"
+
+      - name: Live smoke test (requires BOT_TOKEN secret)
+        # Starts the bot with the real token; if the token is valid it polls
+        # until the 12s timeout (exit 124) → PASS. An invalid token fails fast → FAIL.
+        if: ${{ env.BOT_TOKEN != '' }}
+        run: |
+          timeout 12 python bot.py; code=$?
+          if [ "$code" = "124" ] || [ "$code" = "0" ]; then
+            echo "✅ Bot started & connected successfully (smoke test PASS)"
+          else
+            echo "❌ Bot failed to start (exit $code)"
+            exit 1
+          fi
+
+      - name: Skip live test
+        if: ${{ env.BOT_TOKEN == '' }}
+        run: echo "ℹ️ BOT_TOKEN secret not set — skipped live smoke test. Add it under Settings ▸ Secrets to enable."
