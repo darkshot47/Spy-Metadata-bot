@@ -1,0 +1,5 @@
+# Spy Metadata Bot — dependencies
+# Native colored buttons (style=) require python-telegram-bot >= 22.7
+python-telegram-bot>=22.7
+Pillow>=10.0.0
+piexif>=1.1.3

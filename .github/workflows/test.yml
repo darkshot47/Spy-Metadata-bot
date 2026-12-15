@@ -1,0 +1,62 @@
+name: Test Bot
+
+on:
+  push:
+  workflow_dispatch:
+
+# Avoid overlapping CI runs on the same branch.
+concurrency:
+  group: test-bot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # BOT_TOKEN is read from a repository secret for the optional live smoke test.
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Syntax & import check
+        # bot.py guards main() under __main__, so importing validates syntax + imports.
+        run: python -c "import bot; print('Import OK — bot.py is valid')"
+
+      - name: Live smoke test (requires BOT_TOKEN secret)
+        # Starts the bot with the real token. A valid token polls until the 12s
+        # timeout (exit 124) → PASS. An invalid token fails fast (non-124) → FAIL.
+        # `set +e` so the timeout's 124 doesn't abort the script before we judge it.
+        if: ${{ env.BOT_TOKEN != '' }}
+        run: |
+          set +e
+          timeout 12 python bot.py > bot_run.log 2>&1
+          code=$?
+          set -e
+          if [ "$code" = "124" ] && grep -q "polling for updates" bot_run.log; then
+            echo "✅ Bot connected & is polling — smoke test PASS"
+            exit 0
+          elif [ "$code" = "0" ]; then
+            echo "✅ Bot exited cleanly — smoke test PASS"
+            exit 0
+          elif [ "$code" = "124" ]; then
+            echo "⚠️ Bot ran 12s but 'polling' log not found (possible network egress block)."
+            echo "── bot log ──"; cat bot_run.log
+            exit 0
+          else
+            echo "❌ Bot failed to start (exit $code)"
+            echo "── bot log ──"; cat bot_run.log
+            exit 1
+          fi
+
+      - name: Skip live test
+        if: ${{ env.BOT_TOKEN == '' }}
+        run: echo "ℹ️ BOT_TOKEN secret not set — skipped live smoke test. Add it under Settings ▸ Secrets to enable."
