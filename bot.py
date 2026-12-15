@@ -25,8 +25,10 @@
 ──────────────────────────────  HOSTING  ──────────────────────────────
     • Zero database — everything lives in memory (context.user_data / BytesIO).
       Runs great on Termux, a free-tier VPS, or Render.
-    • Render (future deploy): create a *Background Worker* (or Web Service with
-      the start command `python bot.py`) and set BOT_TOKEN as an env var.
+    • Render: a tiny HTTP health server auto-binds to $PORT (Flask, with a
+      stdlib fallback) so a *Web Service* deploy sees an open port and stays
+      healthy. The bot polls in the main thread. Set BOT_TOKEN as an env var.
+      (A *Background Worker* also works and needs no port.)
 
     Built for educational / privacy / OSINT use. Always respect laws & privacy.
 """
@@ -37,6 +39,7 @@ import html
 import struct
 import inspect
 import logging
+import threading
 
 from telegram import (
     Update,
@@ -727,6 +730,43 @@ async def error_handler(update, context):
 # ═══════════════════════════════════════════════════════════════════════════
 #  APPLICATION BOOTSTRAP
 # ═══════════════════════════════════════════════════════════════════════════
+def start_health_server():
+    """
+    Bind a tiny HTTP server on $PORT so Render's *Web Service* detects an open
+    port and marks the deploy healthy. Uses Flask when available, with a
+    zero-dependency stdlib fallback so the bot never crashes if Flask is absent.
+    """
+    port = int(os.getenv("PORT", "10000"))
+    try:
+        from flask import Flask
+        flask_app = Flask(__name__)
+
+        @flask_app.route("/")
+        @flask_app.route("/healthz")
+        def _health():
+            return "Spy Metadata Bot is alive 🤖", 200
+
+        logger.info("Health server (Flask) listening on port %s", port)
+        flask_app.run(host="0.0.0.0", port=port)
+    except Exception as exc:  # Flask missing/crashed → fall back to stdlib
+        logger.warning("Flask unavailable (%s); using stdlib http.server on %s", exc, port)
+        import http.server
+        import socketserver
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write("Spy Metadata Bot is alive".encode("utf-8"))
+
+            def log_message(self, *args):
+                pass  # silence noisy access logs
+
+        with socketserver.TCPServer(("0.0.0.0", port), _Handler) as httpd:
+            httpd.serve_forever()
+
+
 def main():
     if BOT_TOKEN == "YOUR_BOT_TOKEN_HERE":
         logger.warning(
@@ -763,6 +803,10 @@ def main():
     # Catch-all so stray callbacks (e.g. from an expired session) never crash.
     app.add_handler(CallbackQueryHandler(lambda u, c: u.callback_query.answer(), pattern=".*"))
     app.add_error_handler(error_handler)
+
+    # Bind a tiny HTTP server on $PORT (Render Web Service needs an open port).
+    # Runs in a daemon thread; the bot keeps polling in the main thread.
+    threading.Thread(target=start_health_server, daemon=True).start()
 
     logger.info("Spy Metadata Bot is live — polling for updates…")
     app.run_polling(drop_pending_updates=True)

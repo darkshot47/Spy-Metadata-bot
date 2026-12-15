@@ -3,3 +3,6 @@
 python-telegram-bot>=22.7
 Pillow>=10.0.0
 piexif>=1.1.3
+# Optional: tiny health server so Render's Web Service detects an open port.
+# The bot falls back to Python's stdlib http.server if Flask isn't installed.
+Flask>=3.0.0
