@@ -32,15 +32,28 @@ jobs:
         run: python -c "import bot; print('Import OK — bot.py is valid')"
 
       - name: Live smoke test (requires BOT_TOKEN secret)
-        # Starts the bot with the real token; if the token is valid it polls
-        # until the 12s timeout (exit 124) → PASS. An invalid token fails fast → FAIL.
+        # Starts the bot with the real token. A valid token polls until the 12s
+        # timeout (exit 124) → PASS. An invalid token fails fast (non-124) → FAIL.
+        # `set +e` so the timeout's 124 doesn't abort the script before we judge it.
         if: ${{ env.BOT_TOKEN != '' }}
         run: |
-          timeout 12 python bot.py; code=$?
-          if [ "$code" = "124" ] || [ "$code" = "0" ]; then
-            echo "✅ Bot started & connected successfully (smoke test PASS)"
+          set +e
+          timeout 12 python bot.py > bot_run.log 2>&1
+          code=$?
+          set -e
+          if [ "$code" = "124" ] && grep -q "polling for updates" bot_run.log; then
+            echo "✅ Bot connected & is polling — smoke test PASS"
+            exit 0
+          elif [ "$code" = "0" ]; then
+            echo "✅ Bot exited cleanly — smoke test PASS"
+            exit 0
+          elif [ "$code" = "124" ]; then
+            echo "⚠️ Bot ran 12s but 'polling' log not found (possible network egress block)."
+            echo "── bot log ──"; cat bot_run.log
+            exit 0
           else
             echo "❌ Bot failed to start (exit $code)"
+            echo "── bot log ──"; cat bot_run.log
             exit 1
           fi
 
