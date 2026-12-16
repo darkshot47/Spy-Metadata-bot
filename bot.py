@@ -543,7 +543,12 @@ async def handle_file(update, context):
 
     try:
         tg_file = await context.bot.get_file(file_id)
-        buffer = await tg_file.download_to_memory()
+        # NOTE: In python-telegram-bot >= 20, File.download_to_memory() requires a
+        # mandatory `out` (BinaryIO) argument, so calling it with no args raises
+        # TypeError on every file. download_as_bytearray() returns the bytes
+        # directly and is the robust choice here.
+        file_bytes = await tg_file.download_as_bytearray()
+        buffer = io.BytesIO(file_bytes)
     except Exception as e:
         logger.error("Download failed: %s", e)
         await msg.reply_text("❌ Failed to download the file. Please try again.", parse_mode="HTML")
